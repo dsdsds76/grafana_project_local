@@ -1,0 +1,172 @@
+# Grafana Alloy — Unified collector, Minikube-friendly
+
+alloy:
+  configMap:
+    create: true
+    content: |-
+      // OTLP Receiver
+      otelcol.receiver.otlp "default" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+        http {
+          endpoint = "0.0.0.0:4318"
+        }
+        output {
+          traces  = [otelcol.exporter.otlp.tempo.input]
+          metrics = [otelcol.exporter.prometheus.mimir.input]
+          logs    = [otelcol.exporter.loki.default.input]
+        }
+      }
+
+      // Traces → Tempo
+      otelcol.exporter.otlp "tempo" {
+        client {
+          endpoint = "tempo.${namespace}.svc.cluster.local:4317"
+          tls {
+            insecure = true
+          }
+        }
+      }
+
+      // OTLP Metrics → Prometheus → Mimir
+      otelcol.exporter.prometheus "mimir" {
+        forward_to = [prometheus.remote_write.mimir.receiver]
+      }
+
+      // OTLP Logs → Loki
+      otelcol.exporter.loki "default" {
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // Pod discovery for metric scraping
+      discovery.kubernetes "pods" {
+        role = "pod"
+        namespaces {
+          names = ["${namespace}"]
+        }
+      }
+
+      discovery.relabel "pod_annotations" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_annotation_prometheus_io_scrape"]
+          regex         = "true"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_annotation_prometheus_io_port"]
+          target_label  = "__address__"
+          regex         = "(\\d+)"
+          replacement   = "$${__meta_kubernetes_pod_ip}:$$1"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app_name"
+        }
+      }
+
+      // Scrape metrics from annotated pods
+      prometheus.scrape "pods" {
+        targets    = discovery.relabel.pod_annotations.output
+        forward_to = [prometheus.remote_write.mimir.receiver]
+        scrape_interval = "30s"
+        scrape_timeout  = "10s"
+      }
+
+      // Remote write to Mimir
+      prometheus.remote_write "mimir" {
+        endpoint {
+          url = "http://mimir-monolithic.${namespace}.svc.cluster.local:8080/api/v1/push"
+        }
+      }
+
+      // Pod log discovery
+      discovery.kubernetes "log_pods" {
+        role = "pod"
+        namespaces {
+          names = ["${namespace}"]
+        }
+      }
+
+      discovery.relabel "log_targets" {
+        targets = discovery.kubernetes.log_pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app_name"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.log_targets.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.${namespace}.svc.cluster.local:3100/loki/api/v1/push"
+        }
+      }
+
+  extraPorts:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+
+controller:
+  type: daemonset
+
+# Reduced resources for Minikube
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "12345"
+
+serviceAccount:
+  create: true
+rbac:
+  create: true

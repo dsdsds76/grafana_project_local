@@ -1,0 +1,101 @@
+# Grafana Helm values — PostgreSQL backend, pre-provisioned data sources
+# Minikube-friendly resource limits
+
+adminUser: admin
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "3000"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+grafana.ini:
+  database:
+    type: postgres
+    host: "${pg_host}:${pg_port}"
+    name: "${pg_database}"
+    user: "${pg_user}"
+    password: "${pg_password}"
+    ssl_mode: disable
+  server:
+    root_url: "http://localhost:3000"
+  auth.anonymous:
+    enabled: true
+    org_role: Viewer
+
+persistence:
+  enabled: false
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Loki
+        type: loki
+        access: proxy
+        url: http://loki.${namespace}.svc.cluster.local:3100
+        isDefault: false
+        jsonData:
+          derivedFields:
+            - datasourceUid: tempo
+              matcherRegex: '"trace_id":"(\w+)"'
+              name: TraceID
+              url: "$$${__value.raw}"
+
+      - name: Mimir
+        type: prometheus
+        access: proxy
+        url: http://mimir-monolithic.${namespace}.svc.cluster.local:8080/prometheus
+        isDefault: true
+        jsonData:
+          httpMethod: POST
+          prometheusType: Mimir
+
+      - name: Tempo
+        type: tempo
+        uid: tempo
+        access: proxy
+        url: http://tempo.${namespace}.svc.cluster.local:3100
+        isDefault: false
+        jsonData:
+          tracesToLogs:
+            datasourceUid: loki
+            tags: ["service.name"]
+            mappedTags: [{ key: "service.name", value: "service_name" }]
+            mapTagNamesEnabled: true
+            filterByTraceID: true
+            filterBySpanID: false
+          tracesToMetrics:
+            datasourceUid: mimir
+            tags: ["service.name"]
+          serviceMap:
+            datasourceUid: mimir
+          nodeGraph:
+            enabled: true
+          lokiSearch:
+            datasourceUid: loki
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: default
+        orgId: 1
+        folder: ""
+        type: file
+        disableDeletion: false
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards/default
+
+dashboardsConfigMaps:
+  default: "grafana-dashboards"
+
+service:
+  type: ClusterIP
+  port: 80

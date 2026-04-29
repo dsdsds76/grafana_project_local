@@ -1,0 +1,82 @@
+# Mimir — Monolithic mode, filesystem storage, Minikube-friendly
+
+mimir:
+  structuredConfig:
+    multitenancy_enabled: false
+    common:
+      storage:
+        backend: filesystem
+        filesystem:
+          dir: /data/mimir
+    blocks_storage:
+      backend: filesystem
+      filesystem:
+        dir: /data/mimir/blocks
+      tsdb:
+        dir: /data/mimir/tsdb
+    ruler_storage:
+      backend: filesystem
+      filesystem:
+        dir: /data/mimir/ruler
+    alertmanager_storage:
+      backend: filesystem
+      filesystem:
+        dir: /data/mimir/alertmanager
+    limits:
+      native_histograms_ingestion_enabled: true
+
+deploymentMode: monolithic
+
+monolithic:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  persistentVolume:
+    enabled: true
+    size: 2Gi
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+
+# Disable all distributed components
+ingester:
+  replicas: 0
+distributor:
+  replicas: 0
+querier:
+  replicas: 0
+query_frontend:
+  replicas: 0
+store_gateway:
+  replicas: 0
+compactor:
+  replicas: 0
+ruler:
+  replicas: 0
+alertmanager:
+  replicas: 0
+overrides_exporter:
+  replicas: 0
+query_scheduler:
+  replicas: 0
+
+minio:
+  enabled: false
+nginx:
+  enabled: false
+gateway:
+  enabledNonEnterprise: false
+rollout_operator:
+  enabled: false
+
+metaMonitoring:
+  dashboards:
+    enabled: false
+  serviceMonitor:
+    enabled: false
+  prometheusRule:
+    enabled: false
